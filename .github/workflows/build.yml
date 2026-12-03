@@ -1,0 +1,70 @@
+name: Build Reloc
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          brew install xcodegen
+          xcodegen --version
+
+      - name: Create empty MFi-v3 credential files
+        run: |
+          mkdir -p Reloc/Resources/MFi
+          touch Reloc/Resources/MFi/certificate.p7b
+          touch Reloc/Resources/MFi/identity.pk8
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build
+        run: |
+          xcodebuild build \
+            -project Reloc.xcodeproj \
+            -scheme Reloc \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package unsigned IPA
+        run: |
+          rm -rf build/Payload
+          mkdir -p build/Payload
+          ditto \
+            build/DerivedData/Build/Products/Release-iphoneos/Reloc.app \
+            build/Payload/Reloc.app
+          (cd build && zip -qr Reloc.ipa Payload)
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Reloc-unsigned-${{ github.sha }}
+          path: |
+            build/Reloc.ipa
+            build/DerivedData/Build/Products/Release-iphoneos/Reloc.app
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Remove credentials
+        if: always()
+        run: rm -f Reloc/Resources/MFi/certificate.p7b Reloc/Resources/MFi/identity.pk8
